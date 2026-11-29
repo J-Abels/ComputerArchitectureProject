@@ -1,0 +1,104 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\usepackage{fancyhdr,amsmath,float}
+\usepackage{booktabs,graphicx}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{CS4200 Project}
+\chead{Jared Abels}
+\rhead{November 28, 2026}
+\cfoot{\thepage}
+\setlength{\headheight}{14pt}
+
+\begin{document}
+
+\begin{center}
+{\large Unsigned Column Summation in RISC-V Assembly}\\[4pt]
+\end{center}
+
+\section*{Team}
+I completed the project on my own. There were no other team members or separate team roles.
+
+\section*{Implementation}
+The program adds the unsigned values in each matrix column and stores the totals in the \texttt{sum} array.
+
+The software adder, \texttt{do\_add}, uses XOR, AND, and shifts to propagate carry bits without using the \texttt{add} instruction. It returns the 32-bit sum in \texttt{a0} and the carry-out flag in \texttt{a1}.
+
+Part 1 processes one column at a time. It walks down the rows with a stride of one full row, keeps the running total in a register, and stores the total when it finishes that column. Part 2 processes one row at a time, reading the row-major matrix sequentially and updating each column total as it goes. The hardware-add versions keep their matching Part 1 or Part 2 traversal and use the RISC-V \texttt{add} instruction for arithmetic.
+
+\section*{Performance Results}
+I ran all four versions in QtRVSim using 8x8, 16x16, 32x32, 64x64, 128x128, and 256x256 matrices. Each matrix element was 1, so every column total should equal the matrix dimension. All 96 runs produced the expected totals.
+
+The processor was pipelined with forwarding and an always-not-taken branch predictor. The baseline instruction and data caches were each direct-mapped, with 64 sets and 4 words per block (1 KiB). I kept LRU replacement and write-back fixed. For the cache comparison, I changed only the data cache:
+
+\begin{itemize}
+    \item Four times the block size: 64 sets, 16 words per block (4 KiB).
+    \item Four times the number of blocks: 256 sets, 4 words per block (4 KiB).
+    \item Double both: 128 sets, 8 words per block (4 KiB).
+\end{itemize}
+
+Table~\ref{tab:cycles} gives the baseline-cache cycle counts. Speedup is the software-add cycle count divided by the matching hardware-add cycle count.
+
+\begin{table}[H]
+\centering
+\caption{Baseline-cache cycle counts}
+\label{tab:cycles}
+\small
+\begin{tabular}{r r r r r r r}
+\toprule
+Matrix & Part 1 SW & Part 1 HW & Speedup & Part 2 SW & Part 2 HW & Speedup \\
+\midrule
+8 $\times$ 8     & 4,443     & 819       & 5.42 & 2,881     & 1,065     & 2.71 \\
+16 $\times$ 16   & 17,363    & 2,867     & 6.06 & 10,686    & 3,737     & 2.86 \\
+32 $\times$ 32   & 69,491    & 10,803    & 6.43 & 41,294    & 14,073    & 2.93 \\
+64 $\times$ 64   & 278,195   & 42,035    & 6.62 & 162,414   & 54,713    & 2.97 \\
+128 $\times$ 128 & 1,113,395 & 165,939   & 6.71 & 644,270   & 215,865   & 2.98 \\
+256 $\times$ 256 & 4,454,963 & 659,507   & 6.75 & 2,566,446 & 857,657   & 2.99 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{cycle_counts.pdf}
+\caption{Baseline-cache processor cycles for the four program variants.}
+\label{fig:cycles}
+\end{figure}
+
+Hardware addition reduced the cycle count for both traversals at every tested size. At 256 $\times$ 256, it was 6.75 times faster for Part 1 and 2.99 times faster for Part 2. Part 2 took fewer cycles than Part 1 with software addition, but more cycles with hardware addition. Part 2 updates the output array for every matrix element; Part 1 keeps each column total in a register and stores it once.
+
+Table~\ref{tab:cache} shows the 256 $\times$ 256 data-cache results. The software and hardware versions have the same data access order within each part, so their data-cache results match.
+
+\begin{table}[H]
+\centering
+\caption{Data-cache misses and reported stall cycles at 256 $\times$ 256}
+\label{tab:cache}
+\small
+\begin{tabular}{l r r r r r r}
+\toprule
+Configuration & Sets & Words/block & P1 misses & P1 stalls & P2 misses & P2 stalls \\
+\midrule
+Baseline             & 64  & 4  & 65,798  & 2,641,244  & 131,655 & 7,627,944 \\
+Four times block size & 64  & 16 & 65,794  & 10,564,048 & 36,049  & 8,138,800 \\
+Four times sets       & 256 & 4  & 65,798  & 2,641,244  & 45,317  & 2,407,220 \\
+Double both           & 128 & 8  & 65,796  & 5,282,256  & 39,139  & 4,317,824 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{cache_comparison.pdf}
+\caption{Data-cache misses and reported stall cycles at 256 $\times$ 256.}
+\label{fig:cache}
+\end{figure}
+
+QtRVSim reports cache stall estimates separately from processor cycles, so changing the cache did not change the cycle counts in this experiment. At the baseline, Part 2 had more data-cache misses than Part 1. Increasing the number of sets reduced Part 2's misses from 131,655 to 45,317 and its reported stall cycles from 7,627,944 to 2,407,220. Increasing block size alone reduced misses but increased the reported stall cycles.
+
+\section*{Recommendation}
+For reducing processor cycles, I recommend hardware addition: it produced the largest and most consistent improvement in these measurements. A larger data cache can also help the row-first implementation; among the tested 4 KiB options, increasing the number of sets gave Part 2 the lowest reported stall count. The results do not show a benefit from increasing block size alone.
+
+\end{document}
